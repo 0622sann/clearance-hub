@@ -1,5 +1,7 @@
 from datetime import timedelta
 
+from app.holidays import get_holidays
+
 
 def is_working_day(day, holidays):
     """Monday to Friday, and not a public holiday."""
@@ -17,3 +19,14 @@ def add_working_days(start, n, holidays):
         if is_working_day(day, holidays):
             counted += 1
     return day
+
+
+def clearance_deadline(start, n, get=get_holidays):
+    """Deadline = n working days after start, using holidays for this year AND next
+    (the count can run past 31 December). Returns (deadline, source)."""
+    holidays, sources = set(), set()
+    for year in (start.year, start.year + 1):
+        days, source = get(year)
+        holidays |= days
+        sources.add(source)
+    return add_working_days(start, n, holidays), ("cache" if "cache" in sources else "api")
