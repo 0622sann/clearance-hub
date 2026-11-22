@@ -43,6 +43,8 @@ unreturnedBooks, unpaidFines.
 | unpaidFines | amount | decimal, 0 or more | not a number or negative (NEGATIVE_AMOUNT / BAD_NUMBER) |
 | whole record | | one record per student | later card for a student already imported (DUPLICATE) |
 
+Limits (R11): unreturnedBooks is 0 to 9999; unpaidFines is at most 1,000,000.00; anything outside is BAD_NUMBER.
+
 Status rule: HOLD if unreturnedBooks > 0 or unpaidFines > 0, else CLEARED.
 HOLD reason examples: "2 unreturned books", "Unpaid fines 40.50".
 
@@ -91,6 +93,8 @@ number), student_id, reason code, detail.
 
 Reason codes: BAD_STUDENT_ID, NOT_IN_REGISTRAR, BAD_NAME_FORMAT, UNKNOWN_PROGRAM,
 BAD_DATE, BAD_NUMBER, NEGATIVE_AMOUNT, DUPLICATE.
+
+Values copied into the log are cleaned: control characters become spaces, text is cut at 200 characters, and a leading = + - @ gets an apostrophe so spreadsheets do not run it as a formula.
 
 ## 9. Expected results on the starter files
 (To be confirmed when the importers exist.)
