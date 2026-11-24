@@ -89,6 +89,13 @@ Status rule: HOLD if Balance > 0, else CLEARED. HOLD reason: "Balance 3200.25".
    the row would lose a real balance.
    Accepted rows with a payment date after the export date are written to the log with the outcome ACCEPTED_WITH_WARNING.
 4. Duplicates: the first record is kept, later ones are rejected.
+5. Missing data fails closed. If no Library file has been imported yet, every
+   student is on HOLD ("Library data not yet imported"); after an import, a
+   student with no card is CLEARED ("No borrower record", see Decision 1). If no
+   Accounting file has been imported yet, every student is on HOLD ("Accounting
+   data not yet imported"); after an import, a student with no row is on HOLD
+   ("No accounting record"). Reason: a missing file or a missing account must
+   never produce a clearance.
 
 ## 8. Reject log format
 One line per problem: timestamp, source file, record id (card number or
@@ -111,3 +118,8 @@ spreadsheets do not run it as a formula.
 |---|---|---|---|
 | library_export_2026-11-20.xml | 29 | 25 | 4 (LIB-0026, 0027, 0028, 0029) |
 | accounting_balances_2026-11-20.csv | 42 | 40 | 2 (2023-55555, and the last corrupted row) |
+
+## 10. Overall status
+Each student has three office statuses: REGISTRAR (HOLD unless ENROLLED), LIBRARY
+and ACCOUNTING. The overall status is CLEARED only if all three are CLEARED. It is
+computed when requested and never stored, so it cannot be out of date.
