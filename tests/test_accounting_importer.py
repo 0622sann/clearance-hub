@@ -8,7 +8,7 @@ from importers import common as c
 from importers.accounting import HEADER, AccountingFileError, map_accounting
 
 ROOT = Path(__file__).resolve().parent.parent
-STARTER_CSV = ROOT / "drop_folder" / "accounting_balances_2026-11-20.csv"
+STARTER_CSV = ROOT / "starter_data" / "accounting_balances_2026-11-20.csv"
 REGISTRAR = {"2026-00001": {}, "2026-00002": {}, "2026-00003": {}}
 
 

@@ -247,8 +247,8 @@ def test_starter_data_end_to_end(conn):
     data = json.loads((ROOT / "mock_registrar" / "registrar_students.json").read_text(encoding="utf-8"))
     store.sync_students(conn, data["students"])
     registrar = {s["student_id"]: s for s in data["students"]}
-    lib = map_library(ROOT / "drop_folder" / "library_export_2026-11-20.xml", registrar)
-    acc = map_accounting(ROOT / "drop_folder" / "accounting_balances_2026-11-20.csv", registrar)
+    lib = map_library(ROOT / "starter_data" / "library_export_2026-11-20.xml", registrar)
+    acc = map_accounting(ROOT / "starter_data" / "accounting_balances_2026-11-20.csv", registrar)
     store.save_import(conn, manifest("library", "11" * 16), lib)
     store.save_import(conn, manifest("accounting", "22" * 16), acc)
 

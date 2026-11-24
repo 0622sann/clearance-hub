@@ -6,3 +6,8 @@ venv/
 cache/
 scratch/
 logs/
+
+drop_folder/*
+!drop_folder/.gitkeep
+archive/
+quarantine/

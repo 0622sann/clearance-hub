@@ -1,9 +1,0 @@
-{
-  "file": "accounting_balances_2026-11-20.csv",
-  "source": "accounting",
-  "sha256": "6a7fb3e9ca3bc3b1c8f374032002b83033c2d03dd75ab53d6e79e4a6391a69e5",
-  "record_count": 42,
-  "created_at": "2026-11-22T15:45:25+08:00",
-  "nonce": "1bb2d20aa933f28a097f255c48756151",
-  "signature": "fc67085114927732ab96b9fc0816e03dfebfaae3ed02f63494139fcbf0a6e29e"
-}

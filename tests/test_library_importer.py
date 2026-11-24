@@ -41,13 +41,13 @@ def starter_registrar():
 
 
 def test_starter_file_gives_25_accepted_and_4_rejected():
-    result = map_library(ROOT / "drop_folder" / "library_export_2026-11-20.xml", starter_registrar())
+    result = map_library(ROOT / "starter_data" / "library_export_2026-11-20.xml", starter_registrar())
     assert len(result.records) == 25
     assert result.rejected_records == 4
 
 
 def test_starter_file_rejects_have_the_expected_reasons():
-    result = map_library(ROOT / "drop_folder" / "library_export_2026-11-20.xml", starter_registrar())
+    result = map_library(ROOT / "starter_data" / "library_export_2026-11-20.xml", starter_registrar())
     by_card = {}
     for r in result.rejects:
         by_card.setdefault(r.record_id, set()).add(r.code)
@@ -60,7 +60,7 @@ def test_starter_file_rejects_have_the_expected_reasons():
 
 
 def test_starter_file_keeps_the_first_card_of_a_duplicate():
-    result = map_library(ROOT / "drop_folder" / "library_export_2026-11-20.xml", starter_registrar())
+    result = map_library(ROOT / "starter_data" / "library_export_2026-11-20.xml", starter_registrar())
     kept = [r for r in result.records if r["student_id"] == "2023-59928"]
     assert len(kept) == 1 and kept[0]["status"] == "CLEARED"
 
