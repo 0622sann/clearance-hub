@@ -72,6 +72,8 @@ Columns: StudentNo, Name, Term, Assessed, Paid, Balance, LastPaymentDate.
 | LastPaymentDate | (validation only) | YYYY-MM-DD; EMPTY IS ALLOWED | not empty and not a real date (BAD_DATE) |
 | whole row | | one row per student | later row for a student already imported (DUPLICATE) |
 
+The header must match exactly, otherwise the whole file is refused. A row with the wrong number of columns is rejected as BAD_ROW. Blank lines are ignored. Amounts above 1,000,000.00 are rejected as BAD_NUMBER. The export date is read from the file name.
+
 Amounts such as "10,450.50" are valid and are cleaned, not rejected.
 Status rule: HOLD if Balance > 0, else CLEARED. HOLD reason: "Balance 3200.25".
 
@@ -85,16 +87,22 @@ Status rule: HOLD if Balance > 0, else CLEARED. HOLD reason: "Balance 3200.25".
 3. Payment date after the export date (3 rows): the row is ACCEPTED and a WARNING
    is written to the log. Reason: the balance decides clearance, and rejecting
    the row would lose a real balance.
+   Accepted rows with a payment date after the export date are written to the log with the outcome ACCEPTED_WITH_WARNING.
 4. Duplicates: the first record is kept, later ones are rejected.
 
 ## 8. Reject log format
-One line per rejected record: timestamp, source file, record id (card or row
-number), student_id, reason code, detail.
+One line per problem: timestamp, source file, record id (card number or
+row-N for a CSV line), student_id, reason code, detail, outcome.
 
 Reason codes: BAD_STUDENT_ID, NOT_IN_REGISTRAR, BAD_NAME_FORMAT, UNKNOWN_PROGRAM,
-BAD_DATE, BAD_NUMBER, NEGATIVE_AMOUNT, DUPLICATE.
+BAD_DATE, BAD_NUMBER, NEGATIVE_AMOUNT, DUPLICATE, BAD_ROW.
 
-Values copied into the log are cleaned: control characters become spaces, text is cut at 200 characters, and a leading = + - @ gets an apostrophe so spreadsheets do not run it as a formula.
+Warnings use the code FUTURE_PAYMENT_DATE. The last column, outcome, is
+REJECTED or ACCEPTED_WITH_WARNING.
+
+Values copied into the log are cleaned: control characters become spaces, text
+is cut at 200 characters, and a leading = + - @ gets an apostrophe so
+spreadsheets do not run it as a formula.
 
 ## 9. Expected results on the starter files
 (To be confirmed when the importers exist.)

@@ -23,7 +23,8 @@ BAD_DATE = "BAD_DATE"
 BAD_NUMBER = "BAD_NUMBER"
 NEGATIVE_AMOUNT = "NEGATIVE_AMOUNT"
 DUPLICATE = "DUPLICATE"
-
+BAD_ROW = "BAD_ROW"
+FUTURE_PAYMENT_DATE = "FUTURE_PAYMENT_DATE"   # a warning, not a reject
 
 @dataclass(frozen=True)
 class Reject:
@@ -38,6 +39,7 @@ class Reject:
 class ImportResult:
     records: list = field(default_factory=list)
     rejects: list = field(default_factory=list)
+    warnings: list = field(default_factory=list)   # accepted, but worth a look
 
     @property
     def rejected_records(self):
@@ -67,8 +69,8 @@ def _clean(value):
     return text
 
 
-def write_reject_log(rejects, path):
-    """Append rejects to a CSV log: one line per problem, with a reason."""
+def write_reject_log(rejects, path, warnings=()):
+    """Append rejects (and warnings) to a CSV log: one line per problem, with a reason."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     is_new = not path.exists()
@@ -76,7 +78,9 @@ def write_reject_log(rejects, path):
     with path.open("a", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
         if is_new:
-            writer.writerow(["rejected_at", "source_file", "record_id", "student_id", "reason_code", "detail"])
-        for r in rejects:
-            writer.writerow([stamp, _clean(r.source_file), _clean(r.record_id),
-                             _clean(r.student_id), r.code, _clean(r.detail)])
+            writer.writerow(["rejected_at", "source_file", "record_id", "student_id",
+                             "reason_code", "detail", "outcome"])
+        for outcome, items in (("REJECTED", rejects), ("ACCEPTED_WITH_WARNING", warnings)):
+            for r in items:
+                writer.writerow([stamp, _clean(r.source_file), _clean(r.record_id),
+                                 _clean(r.student_id), r.code, _clean(r.detail), outcome])
