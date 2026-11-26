@@ -35,7 +35,35 @@ CREATE TABLE IF NOT EXISTS import_log (
     rejected    INTEGER NOT NULL,
     warnings    INTEGER NOT NULL
 );
+
+
+
+CREATE TABLE IF NOT EXISTS users (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    username        TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    password_hash   TEXT NOT NULL,
+    role            TEXT NOT NULL CHECK (role IN ('student', 'staff')),
+    student_id      TEXT REFERENCES students(student_id) ON DELETE CASCADE,
+    failed_attempts INTEGER NOT NULL DEFAULT 0,
+    locked_until    TEXT,
+    created_at      TEXT NOT NULL,
+    CHECK ((role = 'student' AND student_id IS NOT NULL) OR (role = 'staff' AND student_id IS NULL))
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+    token_hash TEXT PRIMARY KEY,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+);
+
+
 """
+
+
+
+
+
 
 
 def connect(path):
@@ -45,3 +73,4 @@ def connect(path):
     conn.execute("PRAGMA foreign_keys = ON")      # SQLite ignores foreign keys unless asked
     conn.executescript(SCHEMA)
     return conn
+
