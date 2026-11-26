@@ -58,6 +58,18 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 
 
+CREATE TABLE IF NOT EXISTS staff_actions (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    student_id     TEXT NOT NULL REFERENCES students(student_id) ON DELETE CASCADE,
+    office         TEXT NOT NULL CHECK (office IN ('LIBRARY', 'ACCOUNTING')),
+    action         TEXT NOT NULL CHECK (action IN ('HOLD', 'SIGNOFF')),
+    reason         TEXT NOT NULL DEFAULT '',
+    staff_username TEXT NOT NULL,
+    created_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_staff_actions_lookup ON staff_actions (student_id, office, id);
+
+
 """
 
 
