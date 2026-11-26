@@ -115,6 +115,8 @@ def _discover(settings, log, report):
     for path in sorted(Path(settings.drop_dir).iterdir()):
         if path.is_symlink() or not path.is_file():
             continue
+        if path.name.startswith("."):                  # .gitkeep and other hidden files are not ours
+            continue
         if path.name.endswith(".manifest.json"):
             data_file = path.with_name(path.name[: -len(".manifest.json")])
             if not data_file.exists():

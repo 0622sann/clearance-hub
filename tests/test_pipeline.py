@@ -264,3 +264,10 @@ def test_empty_registrar_list_aborts_the_run(env):
     report = run(env, registrar=FakeRegistrar(students=[]))
     assert "Registrar sync failed" in report.error
     assert (env.settings.drop_dir / LIB).exists() and count(env, "SELECT COUNT(*) FROM students") == 0
+
+
+def test_hidden_files_like_gitkeep_are_skipped_without_a_warning(env):
+    (env.settings.drop_dir / ".gitkeep").write_text("", encoding="utf-8")
+    report = run(env)
+    assert report.ok and report.ignored == []
+    assert ".gitkeep" not in Path(report.log_file).read_text(encoding="utf-8")
