@@ -9,7 +9,7 @@ from urllib.parse import quote
 import pytest
 from fastapi.testclient import TestClient
 
-from app import auth, clearance, db, store
+from app import auth, clearance, db, slip, store
 from app.api import Settings, create_app
 from app.holidays import HolidayError
 from importers import common as c
@@ -18,6 +18,7 @@ T0 = datetime(2026, 11, 24, 12, 0, 0, tzinfo=timezone.utc)
 IMPORTED_AT = datetime(2026, 11, 24, 10, 0, 0, tzinfo=timezone.utc)
 PASSWORD = "correct-horse-battery"          # dummy values used only by the tests
 S1, S2, S3, S4 = "2026-10099", "2026-20001", "2025-30077", "2026-40012"
+SLIP_KEY = "slip-test-key-not-a-real-secret-0123456789"
 
 
 class Clock:
@@ -68,7 +69,7 @@ def world(tmp_path):
         calls.append(year)
         return holidays_by_year[year]
 
-    settings = Settings(str(path), date(2026, 11, 23), 5, now_fn=clock, holidays_fn=fake_holidays)
+    settings = Settings(str(path), date(2026, 11, 23), 5, now_fn=clock, holidays_fn=fake_holidays, slip_key=SLIP_KEY)
     client = TestClient(create_app(settings), raise_server_exceptions=False)
     return SimpleNamespace(client=client, clock=clock, calls=calls, path=path, settings=settings,
                            by_year=holidays_by_year)
@@ -98,18 +99,19 @@ PROTECTED = [
     ("get", "/me/status", None), ("get", f"/students/{S1}/status", None),
     ("post", f"/students/{S1}/signoff", {"office": "LIBRARY"}),
     ("post", f"/students/{S1}/hold", {"office": "LIBRARY", "reason": "a valid reason"}),
-    ("get", "/deadline", None), ("get", "/reports/registrar", None), ("post", "/logout", None)]
+    ("get", "/deadline", None), ("get", "/reports/registrar", None), ("post", "/logout", None),
+    ("get", "/me/slip", None), ("post", "/slips/verify", {"token": "x" * 30})]
 
 
 # ---------- the shape of the API (Appendix E) ----------
 
-def test_the_api_has_exactly_the_eight_documented_endpoints(world):
+def test_the_api_has_exactly_the_ten_documented_endpoints(world):
     spec = world.client.get("/openapi.json").json()
     found = {(method, path) for path, methods in spec["paths"].items() for method in methods}
     assert found == {("post", "/login"), ("post", "/logout"), ("get", "/me/status"),
                      ("get", "/students/{student_id}/status"), ("post", "/students/{student_id}/signoff"),
-                     ("post", "/students/{student_id}/hold"), ("get", "/deadline"), ("get", "/reports/registrar")}
-
+                     ("post", "/students/{student_id}/hold"), ("get", "/deadline"), ("get", "/reports/registrar"),
+                     ("get", "/me/slip"), ("post", "/slips/verify")}
 
 def test_unknown_routes_and_wrong_methods(world):
     assert world.client.get("/nope").status_code == 404
@@ -480,3 +482,146 @@ def test_unknown_report_formats_are_rejected(world, query):
 def test_students_cannot_download_the_report(world):
     assert world.client.get("/reports/registrar", headers=headers(world, S1)).status_code == 403
     assert world.client.get("/reports/registrar?format=csv", headers=headers(world, S1)).status_code == 403
+
+
+
+
+# ---------- the clearance slip (S4 is the student who is cleared everywhere) ----------
+
+def get_slip(w, who=S4):
+    return w.client.get("/me/slip", headers=headers(w, who))
+
+
+def verify(w, token, who="staff"):
+    return w.client.post("/slips/verify", headers=headers(w, who), json={"token": token})
+
+
+def test_a_cleared_student_gets_a_slip_that_verifies_with_the_slip_key(world):
+    response = get_slip(world)
+    assert response.status_code == 200
+    body = response.json()
+    payload = slip.verify_slip(body["token"], SLIP_KEY, now=world.clock.now)
+    assert payload["sid"] == S4
+    assert body["issued_at"] == "2026-11-24T12:00:00+00:00" and body["expires_at"] == "2026-11-25T12:00:00+00:00"
+    assert body["qr_svg"].startswith("<svg") and "<?xml" not in body["qr_svg"]
+
+
+def test_a_student_with_a_hold_gets_no_slip(world):
+    response = get_slip(world, S1)
+    assert response.status_code == 409 and "token" not in response.text
+    assert "every office is CLEARED" in response.json()["detail"]
+
+
+def test_a_student_on_leave_gets_no_slip(world):
+    assert get_slip(world, S3).status_code == 409
+
+
+def test_staff_have_no_slip(world):
+    assert get_slip(world, "staff").status_code == 403
+
+
+def test_a_staff_hold_takes_the_slip_away(world):
+    assert get_slip(world).status_code == 200
+    world.client.post(f"/students/{S4}/hold", headers=headers(world, "staff"),
+                      json={"office": "ACCOUNTING", "reason": "cheque bounced"})
+    assert get_slip(world).status_code == 409
+
+
+def test_the_slip_lifetime_comes_from_the_settings(world):
+    world.settings.slip_ttl = timedelta(minutes=10)
+    assert get_slip(world).json()["expires_at"] == "2026-11-24T12:10:00+00:00"
+
+
+def test_slips_are_a_503_when_no_key_is_configured(world):
+    world.settings.slip_key = ""
+    assert get_slip(world).status_code == 503
+    assert world.client.post("/slips/verify", headers=headers(world, "staff"), json={"token": "x" * 30}).status_code == 503
+
+
+def test_the_app_refuses_to_start_with_a_weak_slip_key(world):
+    weak = Settings(str(world.path), date(2026, 11, 23), 5, slip_key="too-short")
+    with pytest.raises(ValueError):
+        create_app(weak)
+
+
+def test_staff_verify_a_genuine_slip(world):
+    token = get_slip(world).json()["token"]
+    response = verify(world, token)
+    assert response.status_code == 200
+    assert response.json() == {"valid": True, "reason": "ok", "student_id": S4, "name": "Tan, Dee",
+                               "program_code": "EDMATH", "issued_at": "2026-11-24T12:00:00+00:00",
+                               "expires_at": "2026-11-25T12:00:00+00:00"}
+
+
+def test_a_student_cannot_verify_slips(world):
+    token = get_slip(world).json()["token"]
+    assert verify(world, token, who=S4).status_code == 403
+    assert world.client.post("/slips/verify", headers=headers(world, S4), json={"nonsense": 1}).status_code == 403
+
+
+def test_a_tampered_slip_is_invalid_and_reveals_nothing_about_the_student(world):
+    token = get_slip(world).json()["token"]
+    flipped = ("A" if token[5] != "A" else "B")
+    tampered = token[:5] + flipped + token[6:]
+    body = verify(world, tampered).json()
+    assert body["valid"] is False and body["reason"] in ("bad_signature", "malformed")
+    assert S4 not in str(body) and "Tan" not in str(body)
+
+
+def test_a_slip_signed_with_another_key_is_invalid(world):
+    forged, _ = slip.create_slip(S1, "another-key-not-the-real-one-0123456789", now=world.clock.now)
+    assert verify(world, forged).json() == {"valid": False, "reason": "bad_signature"}
+
+
+@pytest.mark.parametrize("junk", ["a" * 30, "x" * 100, "../../etc/passwd/../../etc/passwd", "x' OR '1'='1' --------",
+                                  "a" * 30 + "." + "b" * 43 + ".extra"])
+def test_junk_is_reported_as_invalid_not_as_an_error(world, junk):
+    response = verify(world, junk)
+    assert response.status_code == 200 and response.json()["valid"] is False
+
+
+@pytest.mark.parametrize("body", [{}, {"token": ""}, {"token": "short"}, {"token": "x" * 801}, {"token": 12345},
+                                  {"token": "x" * 30, "extra": 1}])
+def test_malformed_verify_requests_are_rejected_with_422(world, body):
+    assert world.client.post("/slips/verify", headers=headers(world, "staff"), json=body).status_code == 422
+
+
+def test_an_expired_slip_is_invalid_but_names_the_student(world):
+    token = get_slip(world).json()["token"]
+    world.clock.advance(hours=25)
+    body = verify(world, token).json()
+    assert body["valid"] is False and body["reason"] == "expired" and body["student_id"] == S4
+
+
+def test_a_slip_stops_verifying_the_moment_the_student_is_put_on_hold(world):
+    token = get_slip(world).json()["token"]
+    assert verify(world, token).json()["valid"] is True
+    world.client.post(f"/students/{S4}/hold", headers=headers(world, "staff"),
+                      json={"office": "LIBRARY", "reason": "book not returned"})
+    body = verify(world, token).json()
+    assert body["valid"] is False and body["reason"] == "no_longer_cleared" and body["name"] == "Tan, Dee"
+
+
+def test_the_same_slip_verifies_again_once_staff_release_the_hold(world):
+    token = get_slip(world).json()["token"]
+    world.client.post(f"/students/{S4}/hold", headers=headers(world, "staff"),
+                      json={"office": "LIBRARY", "reason": "book not returned"})
+    world.clock.advance(minutes=1)
+    world.client.post(f"/students/{S4}/signoff", headers=headers(world, "staff"), json={"office": "LIBRARY"})
+    assert verify(world, token).json()["valid"] is True
+
+
+def test_a_slip_for_a_student_the_registrar_dropped_is_invalid(world):
+    token = get_slip(world).json()["token"]
+    conn = sqlite3.connect(world.path)
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("DELETE FROM students WHERE student_id = ?", (S4,))
+    conn.commit()
+    conn.close()
+    body = verify(world, token).json()
+    assert body["valid"] is False and body["reason"] == "unknown_student" and "name" not in body
+
+
+def test_every_slip_response_is_marked_as_not_cacheable(world):
+    response = get_slip(world)
+    assert response.headers["cache-control"] == "no-store"

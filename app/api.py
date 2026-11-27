@@ -6,7 +6,7 @@ whatever they send.
 """
 import sqlite3
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Annotated, Callable, Literal
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Path, Query, Request, Response
@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
 
-from app import auth, clearance, db, deadline, holidays, reports, store
+from app import auth, clearance, db, deadline, holidays, reports, slip, store
 
 DEADLINE_CACHE_SECONDS = 600
 StudentId = Annotated[str, Path(pattern=r"^\d{4}-\d{5}$", description="Student ID, e.g. 2026-29417")]
@@ -32,6 +32,8 @@ class Settings:
     working_days: int
     now_fn: Callable[[], datetime] = _utc_now
     holidays_fn: Callable = holidays.get_holidays
+    slip_key: str = ""
+    slip_ttl: timedelta = slip.DEFAULT_TTL
 
 
 # ---------- request and response shapes ----------
@@ -92,6 +94,27 @@ class DeadlineOut(BaseModel):
     holidays_skipped: list[str]
     source: Literal["api", "cache"]
 
+
+class SlipOut(BaseModel):
+    token: str
+    issued_at: str
+    expires_at: str
+    qr_svg: str
+
+
+class VerifyIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    token: str = Field(min_length=20, max_length=800)
+
+
+class VerifyOut(BaseModel):
+    valid: bool
+    reason: Literal["ok", "malformed", "bad_signature", "expired", "unknown_student", "no_longer_cleared"]
+    student_id: str | None = None
+    name: str | None = None
+    program_code: str | None = None
+    issued_at: str | None = None
+    expires_at: str | None = None
 
 # ---------- dependencies ----------
 
@@ -258,6 +281,62 @@ def registrar_report(user: Annotated[auth.User, Depends(staff_user)], conn: Conn
                         headers={"Content-Disposition": f'attachment; filename="clearance_report_{stamp}.json"'})
 
 
+# ---------- the clearance slip (R15, R4) ----------
+
+def _iso(epoch_seconds):
+    return datetime.fromtimestamp(epoch_seconds, timezone.utc).isoformat(timespec="seconds")
+
+
+def _slip_details(conn, payload):
+    details = {"student_id": payload["sid"], "issued_at": _iso(payload["iat"]), "expires_at": _iso(payload["exp"])}
+    student = conn.execute("SELECT last_name, first_name, program_code FROM students WHERE student_id = ?",
+                           (payload["sid"],)).fetchone()
+    if student is not None:
+        details["name"] = f"{student['last_name']}, {student['first_name']}"
+        details["program_code"] = student["program_code"]
+    return details
+
+
+@router.get("/me/slip", response_model=SlipOut, tags=["slip"],
+            summary="A cleared student's signed clearance slip (as a QR code)",
+            responses={**_AUTH_ERRORS, 403: {"description": "Students only"},
+                       409: {"description": "Not every office is CLEARED"},
+                       503: {"description": "Slips are not configured"}})
+def my_slip(user: Annotated[auth.User, Depends(student_user)], conn: Conn,
+            settings: Annotated[Settings, Depends(get_settings)], now: Now):
+    if not settings.slip_key:
+        raise HTTPException(503, "clearance slips are not configured")
+    status = _status_payload(conn, user.student_id)
+    if status["overall"] != "CLEARED":
+        raise HTTPException(409, "a clearance slip is available only when every office is CLEARED")
+    token, payload = slip.create_slip(user.student_id, settings.slip_key, now=now, ttl=settings.slip_ttl)
+    return {"token": token, "issued_at": _iso(payload["iat"]), "expires_at": _iso(payload["exp"]),
+            "qr_svg": slip.qr_svg(token)}
+
+
+@router.post("/slips/verify", response_model=VerifyOut, response_model_exclude_none=True, tags=["slip"],
+             summary="Verify a clearance slip (staff). Always re-checks the student's live status",
+             responses={**_STAFF_ERRORS, 503: {"description": "Slips are not configured"}})
+def verify_clearance_slip(body: VerifyIn, user: Annotated[auth.User, Depends(staff_user)], conn: Conn,
+                          settings: Annotated[Settings, Depends(get_settings)], now: Now):
+    if not settings.slip_key:
+        raise HTTPException(503, "clearance slips are not configured")
+    try:
+        payload = slip.verify_slip(body.token, settings.slip_key, now=now)
+    except slip.MalformedSlip:
+        return {"valid": False, "reason": "malformed"}
+    except slip.BadSignature:
+        return {"valid": False, "reason": "bad_signature"}
+    except slip.ExpiredSlip as exc:
+        return {"valid": False, "reason": "expired", **_slip_details(conn, exc.payload)}
+    details = _slip_details(conn, payload)
+    status = clearance.compute_student_status(conn, payload["sid"])
+    if status is None:
+        return {"valid": False, "reason": "unknown_student", **details}
+    if status["overall"] != "CLEARED":
+        return {"valid": False, "reason": "no_longer_cleared", **details}
+    return {"valid": True, "reason": "ok", **details}
+
 # ---------- the application ----------
 
 def create_app(settings: Settings) -> FastAPI:
@@ -265,6 +344,8 @@ def create_app(settings: Settings) -> FastAPI:
                   description="One clearance status per student, built from the Registrar, Library and Accounting.")
     app.state.settings = settings
     app.state.deadline_cache = {}
+    if settings.slip_key and len(settings.slip_key) < slip.MIN_KEY_LENGTH:
+        raise ValueError(f"SLIP_HMAC_KEY must be at least {slip.MIN_KEY_LENGTH} characters")
     app.include_router(router)
 
     @app.exception_handler(RequestValidationError)
