@@ -78,9 +78,10 @@ CREATE INDEX IF NOT EXISTS idx_staff_actions_lookup ON staff_actions (student_id
 
 
 
-def connect(path):
-    """Open the database with foreign keys enforced and rows readable by column name."""
-    conn = sqlite3.connect(str(path))
+def connect(path, check_same_thread=True):
+    """Open the database with foreign keys enforced and rows readable by column name.
+    The web server passes check_same_thread=False: each request has its own connection."""
+    conn = sqlite3.connect(str(path), check_same_thread=check_same_thread)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")      # SQLite ignores foreign keys unless asked
     conn.executescript(SCHEMA)

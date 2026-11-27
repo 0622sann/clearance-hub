@@ -30,3 +30,19 @@ def clearance_deadline(start, n, get=get_holidays):
         holidays |= days
         sources.add(source)
     return add_working_days(start, n, holidays), ("cache" if "cache" in sources else "api")
+
+def deadline_details(start, n, get=get_holidays):
+    """Like clearance_deadline, but also reports which holidays were skipped.
+    Next year's holidays are fetched only if the count actually runs into next year."""
+    fetched = {start.year: get(start.year)}
+    holidays = set(fetched[start.year][0])
+    result = add_working_days(start, n, holidays)
+    while result.year > max(fetched):
+        year = max(fetched) + 1
+        fetched[year] = get(year)
+        holidays |= fetched[year][0]
+        result = add_working_days(start, n, holidays)
+    skipped = sorted(d for d in holidays if start < d <= result and d.weekday() < 5)
+    sources = {source for _, source in fetched.values()}
+    return {"start_date": start, "working_days": n, "deadline": result,
+            "holidays_skipped": skipped, "source": "cache" if "cache" in sources else "api"}

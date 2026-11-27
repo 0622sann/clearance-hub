@@ -1,0 +1,291 @@
+"""The Hub REST API (R7): FastAPI on top of the auth, clearance and store modules.
+
+Every protected endpoint checks, in this order: token (401), role (403), then input (422).
+Authorization runs before validation, so a student gets 403 on a staff endpoint
+whatever they send.
+"""
+import sqlite3
+from dataclasses import dataclass
+from datetime import date, datetime, timezone
+from typing import Annotated, Callable, Literal
+
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Path, Query, Request, Response
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import BaseModel, ConfigDict, Field
+
+from app import auth, clearance, db, deadline, holidays, reports, store
+
+DEADLINE_CACHE_SECONDS = 600
+StudentId = Annotated[str, Path(pattern=r"^\d{4}-\d{5}$", description="Student ID, e.g. 2026-29417")]
+
+
+def _utc_now():
+    return datetime.now(timezone.utc)
+
+
+@dataclass
+class Settings:
+    db_path: str
+    start_date: date
+    working_days: int
+    now_fn: Callable[[], datetime] = _utc_now
+    holidays_fn: Callable = holidays.get_holidays
+
+
+# ---------- request and response shapes ----------
+
+class LoginIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    username: str = Field(min_length=3, max_length=32, pattern=r"^[A-Za-z0-9._-]+$")
+    password: str = Field(min_length=1, max_length=128)
+
+
+class LoginOut(BaseModel):
+    token: str
+    expires_at: str
+    username: str
+    role: Literal["student", "staff"]
+    student_id: str | None = None
+
+
+class OfficeOut(BaseModel):
+    office: Literal["REGISTRAR", "LIBRARY", "ACCOUNTING"]
+    status: Literal["CLEARED", "HOLD"]
+    reason: str
+    amount: str
+    by: str | None = None
+    at: str | None = None
+
+
+class StatusOut(BaseModel):
+    student_id: str
+    name: str
+    program_code: str
+    year_level: int | None
+    overall: Literal["CLEARED", "HOLD"]
+    offices: list[OfficeOut]
+
+
+class SignoffIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    office: Literal["LIBRARY", "ACCOUNTING"]
+    note: str | None = Field(default=None, max_length=200)
+
+
+class HoldIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    office: Literal["LIBRARY", "ACCOUNTING"]
+    reason: str = Field(min_length=3, max_length=200)
+
+
+class ActionOut(BaseModel):
+    action_id: int
+    status: StatusOut
+
+
+class DeadlineOut(BaseModel):
+    start_date: str
+    working_days: int
+    deadline: str
+    holidays_skipped: list[str]
+    source: Literal["api", "cache"]
+
+
+# ---------- dependencies ----------
+
+def get_settings(request: Request) -> Settings:
+    return request.app.state.settings
+
+
+def get_conn(settings: Annotated[Settings, Depends(get_settings)]):
+    conn = db.connect(settings.db_path, check_same_thread=False)    # one connection per request
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
+def get_now(settings: Annotated[Settings, Depends(get_settings)]):
+    return settings.now_fn()
+
+
+bearer = HTTPBearer(auto_error=False, description="Paste the token returned by POST /login")
+_CHALLENGE = {"WWW-Authenticate": "Bearer"}
+
+
+def current_user(credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+                 conn: Annotated[sqlite3.Connection, Depends(get_conn)],
+                 now: Annotated[datetime, Depends(get_now)]) -> auth.User:
+    if credentials is None:
+        raise HTTPException(401, "missing token", headers=_CHALLENGE)
+    try:
+        return auth.authenticate(conn, credentials.credentials, now=now)
+    except auth.TokenExpired:
+        raise HTTPException(401, "token expired", headers=_CHALLENGE) from None
+    except auth.InvalidToken:
+        raise HTTPException(401, "invalid token", headers=_CHALLENGE) from None
+
+
+def staff_user(user: Annotated[auth.User, Depends(current_user)]) -> auth.User:
+    auth.require_role(user, "staff")
+    return user
+
+
+def student_user(user: Annotated[auth.User, Depends(current_user)]) -> auth.User:
+    auth.require_role(user, "student")
+    return user
+
+
+# ---------- helpers ----------
+
+def _status_payload(conn, student_id):
+    student = conn.execute(
+        "SELECT student_id, last_name, first_name, program_code, year_level FROM students WHERE student_id = ?",
+        (student_id,)).fetchone()
+    status = clearance.compute_student_status(conn, student_id)
+    if student is None or status is None:
+        raise HTTPException(404, "student not found")
+    return {"student_id": student["student_id"], "name": f"{student['last_name']}, {student['first_name']}",
+            "program_code": student["program_code"], "year_level": student["year_level"],
+            "overall": status["overall"], "offices": status["offices"]}
+
+
+def _record(conn, student_id, office, action, username, text, now):
+    try:
+        return store.record_staff_action(conn, student_id, office, action, username, text, now=now)
+    except store.UnknownStudent:
+        raise HTTPException(404, "student not found") from None
+    except store.NothingImportedYet as exc:
+        raise HTTPException(409, str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+
+
+router = APIRouter()
+Conn = Annotated[sqlite3.Connection, Depends(get_conn)]
+Now = Annotated[datetime, Depends(get_now)]
+_AUTH_ERRORS = {401: {"description": "Missing, invalid or expired token"}}
+_STAFF_ERRORS = {**_AUTH_ERRORS, 403: {"description": "Staff only"}}
+
+
+# ---------- endpoints ----------
+
+@router.post("/login", response_model=LoginOut, tags=["auth"], summary="Log in and get a token",
+             responses={401: {"description": "Wrong username or password"}})
+def login(body: LoginIn, conn: Conn, now: Now):
+    try:
+        return auth.login(conn, body.username, body.password, now=now)
+    except auth.LoginFailed:
+        raise HTTPException(401, "invalid username or password") from None
+
+
+@router.post("/logout", status_code=204, tags=["auth"], summary="End the current session",
+             responses=_AUTH_ERRORS)
+def logout(credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+           user: Annotated[auth.User, Depends(current_user)], conn: Conn):
+    auth.logout(conn, credentials.credentials)
+    return Response(status_code=204)
+
+
+@router.get("/me/status", response_model=StatusOut, response_model_exclude_none=True, tags=["status"],
+            summary="A student's own clearance status", responses={**_AUTH_ERRORS, 403: {"description": "Students only"}})
+def my_status(user: Annotated[auth.User, Depends(student_user)], conn: Conn):
+    return _status_payload(conn, user.student_id)
+
+
+@router.get("/students/{student_id}/status", response_model=StatusOut, response_model_exclude_none=True,
+            tags=["status"], summary="One student's clearance status (staff, or the student themselves)",
+            responses={**_AUTH_ERRORS, 403: {"description": "A student asked for someone else"},
+                       404: {"description": "No such student"}})
+def student_status(student_id: StudentId, user: Annotated[auth.User, Depends(current_user)], conn: Conn):
+    auth.authorize_student_access(user, student_id)      # BEFORE the lookup: no hint whether the ID exists
+    return _status_payload(conn, student_id)
+
+
+@router.post("/students/{student_id}/signoff", response_model=ActionOut, response_model_exclude_none=True,
+             status_code=201, tags=["staff"], summary="Sign off one office for a student",
+             responses={**_STAFF_ERRORS, 404: {"description": "No such student"},
+                        409: {"description": "Nothing imported yet for that office"}})
+def signoff(student_id: StudentId, body: SignoffIn, user: Annotated[auth.User, Depends(staff_user)],
+            conn: Conn, now: Now):
+    action_id = _record(conn, student_id, body.office, "SIGNOFF", user.username, body.note, now)
+    return {"action_id": action_id, "status": _status_payload(conn, student_id)}
+
+
+@router.post("/students/{student_id}/hold", response_model=ActionOut, response_model_exclude_none=True,
+             status_code=201, tags=["staff"], summary="Put a hold on one office for a student",
+             responses={**_STAFF_ERRORS, 404: {"description": "No such student"}})
+def hold(student_id: StudentId, body: HoldIn, user: Annotated[auth.User, Depends(staff_user)],
+         conn: Conn, now: Now):
+    action_id = _record(conn, student_id, body.office, "HOLD", user.username, body.reason, now)
+    return {"action_id": action_id, "status": _status_payload(conn, student_id)}
+
+
+@router.get("/deadline", response_model=DeadlineOut, tags=["deadline"],
+            summary="The clearance deadline (working days, skipping weekends and PH holidays)",
+            responses={**_AUTH_ERRORS, 503: {"description": "Holiday data unavailable"}})
+def clearance_deadline(request: Request, user: Annotated[auth.User, Depends(current_user)],
+                       settings: Annotated[Settings, Depends(get_settings)], now: Now):
+    cache = request.app.state.deadline_cache
+    entry = cache.get("value")
+    if entry and (now - entry["at"]).total_seconds() < DEADLINE_CACHE_SECONDS:
+        return entry["data"]
+    try:
+        details = deadline.deadline_details(settings.start_date, settings.working_days, get=settings.holidays_fn)
+    except holidays.HolidayError:
+        raise HTTPException(503, "holiday data is unavailable right now") from None
+    data = {"start_date": details["start_date"].isoformat(), "working_days": details["working_days"],
+            "deadline": details["deadline"].isoformat(),
+            "holidays_skipped": [d.isoformat() for d in details["holidays_skipped"]],
+            "source": details["source"]}
+    cache["value"] = {"at": now, "data": data}
+    return data
+
+
+@router.get("/reports/registrar", tags=["reports"],
+            summary="Registrar report with masked student IDs (CSV or JSON)",
+            responses={**_STAFF_ERRORS, 200: {"content": {"application/json": {}, "text/csv": {}}}})
+def registrar_report(user: Annotated[auth.User, Depends(staff_user)], conn: Conn, now: Now,
+                     format_: Annotated[Literal["csv", "json"], Query(alias="format")] = "json"):
+    rows = reports.build_rows(conn)
+    stamp = now.strftime("%Y%m%d")
+    if format_ == "csv":
+        return Response(content=reports.to_csv(rows), media_type="text/csv; charset=utf-8",
+                        headers={"Content-Disposition": f'attachment; filename="clearance_report_{stamp}.csv"'})
+    return JSONResponse({"generated_at": now.isoformat(timespec="seconds"), "count": len(rows), "rows": rows},
+                        headers={"Content-Disposition": f'attachment; filename="clearance_report_{stamp}.json"'})
+
+
+# ---------- the application ----------
+
+def create_app(settings: Settings) -> FastAPI:
+    app = FastAPI(title="DNSC e-Clearance Hub API", version="1.0",
+                  description="One clearance status per student, built from the Registrar, Library and Accounting.")
+    app.state.settings = settings
+    app.state.deadline_cache = {}
+    app.include_router(router)
+
+    @app.exception_handler(RequestValidationError)
+    async def _invalid_input(request: Request, exc: RequestValidationError):
+        # Never echo the rejected input back: it could be a password.
+        errors = [{"loc": [str(part) for part in e["loc"]], "msg": e["msg"], "type": e["type"]} for e in exc.errors()]
+        return JSONResponse(status_code=422, content={"detail": errors})
+
+    @app.exception_handler(auth.Forbidden)
+    async def _forbidden(request: Request, exc: auth.Forbidden):
+        return JSONResponse(status_code=403, content={"detail": str(exc)})
+
+    @app.middleware("http")
+    async def _security_headers(request: Request, call_next):
+        response = await call_next(request)
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        return response
+
+    return app
+
+
+    

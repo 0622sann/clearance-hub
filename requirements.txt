@@ -2,3 +2,6 @@ requests
 python-dotenv
 pytest
 defusedxml
+fastapi
+uvicorn
+httpx
