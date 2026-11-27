@@ -5,3 +5,4 @@ defusedxml
 fastapi
 uvicorn
 httpx
+qrcode
