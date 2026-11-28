@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DNSC e-Clearance Hub</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="js/main.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <h1>DNSC e-Clearance Hub</h1>
+    <div id="session" hidden>
+      <span id="who"></span>
+      <button id="logout" type="button" class="secondary">Log out</button>
+    </div>
+  </header>
+
+
+  
+  <main>
+    <p id="notice" class="notice" role="status" hidden></p>
+
+    <section id="view-login" aria-labelledby="login-title">
+      <h2 id="login-title">Log in</h2>
+      <form id="login-form">
+        <label for="username">Username</label>
+        <input id="username" name="username" autocomplete="username" required
+               minlength="3" maxlength="32" pattern="[A-Za-z0-9._\-]+" autocapitalize="none" spellcheck="false">
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password"
+               required maxlength="128">
+        <p><button id="login-button" type="submit">Log in</button></p>
+      </form>
+      <p class="hint">Students: your username is your student ID, for example 2026-12345.</p>
+    </section>
+
+    <section id="view-student" hidden></section>
+    <section id="view-staff" hidden></section>
+  </main>
+</body>
+</html>

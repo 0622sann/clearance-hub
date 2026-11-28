@@ -4,6 +4,12 @@ Every protected endpoint checks, in this order: token (401), role (403), then in
 Authorization runs before validation, so a student gets 403 on a staff endpoint
 whatever they send.
 """
+
+
+import mimetypes
+from pathlib import Path as FsPath
+
+
 import sqlite3
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -11,13 +17,18 @@ from typing import Annotated, Callable, Literal
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Path, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
 
 from app import auth, clearance, db, deadline, holidays, reports, slip, store
 
 DEADLINE_CACHE_SECONDS = 600
+mimetypes.add_type("text/javascript", ".js")        # some Windows PCs map .js wrongly, which breaks module scripts
+CLIENT_DIR = FsPath(__file__).resolve().parent.parent / "client"
+CLIENT_CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+              "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 StudentId = Annotated[str, Path(pattern=r"^\d{4}-\d{5}$", description="Student ID, e.g. 2026-29417")]
 
 
@@ -347,6 +358,12 @@ def create_app(settings: Settings) -> FastAPI:
     if settings.slip_key and len(settings.slip_key) < slip.MIN_KEY_LENGTH:
         raise ValueError(f"SLIP_HMAC_KEY must be at least {slip.MIN_KEY_LENGTH} characters")
     app.include_router(router)
+    if CLIENT_DIR.is_dir():
+        app.mount("/app", StaticFiles(directory=str(CLIENT_DIR), html=True), name="client")
+
+        @app.get("/", include_in_schema=False)
+        def _home():
+            return RedirectResponse("/app/")
 
     @app.exception_handler(RequestValidationError)
     async def _invalid_input(request: Request, exc: RequestValidationError):
@@ -364,6 +381,9 @@ def create_app(settings: Settings) -> FastAPI:
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
+        if request.url.path == "/app" or request.url.path.startswith("/app/"):
+            response.headers["Content-Security-Policy"] = CLIENT_CSP
+            response.headers["X-Frame-Options"] = "DENY"
         return response
 
     return app
