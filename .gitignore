@@ -11,3 +11,4 @@ drop_folder/*
 !drop_folder/.gitkeep
 archive/
 quarantine/
+slip_demo.html

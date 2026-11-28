@@ -30,6 +30,8 @@ Machine-readable copy: `docs/openapi.json`.
 | 6 | POST | `/students/{student_id}/hold` | staff | 201 | 401, 403, 404, 422 |
 | 7 | GET | `/deadline` | logged in | 200 | 401, 503 |
 | 8 | GET | `/reports/registrar?format=csv\|json` | staff | 200 | 401, 403, 422 |
+| 9 | GET | `/me/slip` | student | 200 | 401, 403, 409, 503 |
+| 10 | POST | `/slips/verify` | staff | 200 | 401, 403, 422, 503 |
 
 ## 1. POST /login
 
@@ -143,3 +145,49 @@ by the displayed values only, so the order does not reveal the hidden digits. An
 | 409 | sign-off with nothing imported | `{"detail": "no LIBRARY data has been imported yet, so there is nothing to sign off"}` |
 | 422 | bad student ID | `{"detail": [{"loc": ["path", "student_id"], "msg": "String should match pattern '^\\d{4}-\\d{5}$'", "type": "string_pattern_mismatch"}]}` |
 | 503 | no holiday data at all | `{"detail": "holiday data is unavailable right now"}` |
+
+
+
+## 9. GET /me/slip
+
+Returns a signed clearance slip for a student whose every office is CLEARED.
+
+Response 200:
+
+```json
+{"token": "eyJleHAiOjE3OTU4ODg2…", "issued_at": "2026-11-27T17:56:44+00:00",
+ "expires_at": "2026-11-28T17:56:44+00:00", "qr_svg": "<svg width=\"57mm\" height=\"57mm\" …"}
+```
+
+The token is `base64url(payload).base64url(HMAC-SHA256)`. The payload holds only the student ID, issue
+time, expiry, a random id and a version number: no name and no status. `qr_svg` is the token as an
+inline SVG QR code. Slips last 24 hours (`SLIP_TTL_HOURS`) and are signed with `SLIP_HMAC_KEY`, a key
+separate from the import-signing key.
+
+Errors: 409 `{"detail": "a clearance slip is available only when every office is CLEARED"}`;
+403 for staff accounts; 503 if no slip key is configured.
+
+## 10. POST /slips/verify
+
+Request (staff only): `{"token": "eyJleHAiOjE3OTU4ODg2…"}` (20 to 800 characters).
+
+Response 200, always a verdict. A genuine slip for a student who is still cleared:
+
+```json
+{"valid": true, "reason": "ok", "student_id": "2023-24935", "name": "Reyes, Vincent",
+ "program_code": "EDMATH", "issued_at": "2026-11-27T17:56:44+00:00",
+ "expires_at": "2026-11-28T17:56:44+00:00"}
+```
+
+| `valid` | `reason` | Meaning | Student details in the response |
+|---|---|---|---|
+| true | `ok` | Genuine, unexpired, and the student is cleared right now | yes |
+| false | `malformed` | Not a slip | no |
+| false | `bad_signature` | Forged, edited, or signed with another key | no |
+| false | `expired` | Genuine but past its expiry | yes |
+| false | `no_longer_cleared` | Genuine, but the student has a hold now | yes |
+| false | `unknown_student` | Genuine, but the Registrar no longer lists the student | no name |
+
+Verification re-checks the student's live status, so a hold placed after the slip was issued
+invalidates it immediately. The signature is checked before the payload is read. A request that is not
+valid JSON, has extra fields, or a token of the wrong length gets 422. Students get 403.
