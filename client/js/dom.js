@@ -12,3 +12,18 @@ export function el(tag, props = {}, ...children) {
 }
 
 
+
+// "2026-12-01" -> "Tuesday, December 1, 2026". Built from the parts so no time zone can shift the day.
+export function formatDate(isoDate, short = false) {
+  const [year, month, day] = isoDate.split("-").map(Number);
+  const options = short
+    ? { weekday: "short", month: "short", day: "numeric" }
+    : { weekday: "long", year: "numeric", month: "long", day: "numeric" };
+  return new Date(year, month - 1, day).toLocaleDateString("en-PH", options);
+}
+
+// "2026-11-27T06:00:50.088795+00:00" -> the viewer's local date and time.
+export function formatDateTime(iso) {
+  const when = new Date(String(iso).replace(/\.\d+/, ""));
+  return Number.isNaN(when.getTime()) ? String(iso) : when.toLocaleString("en-PH", { dateStyle: "medium", timeStyle: "short" });
+}
