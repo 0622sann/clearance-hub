@@ -1,6 +1,6 @@
 import { api, session as store } from "./api.js";
 import { el, formatDateTime } from "./dom.js";
-import { officeRow, overallBanner } from "./student.js";
+import { officeRow } from "./student.js";
 
 const STUDENT_ID = /^\d{4}-\d{5}$/;
 const VERDICTS = {
@@ -12,14 +12,39 @@ const VERDICTS = {
   unknown_student: "The Registrar no longer lists this student.",
 };
 
+// One page per staff account. The account's office decides which tools its page shows.
+// The server enforces the same rules, so a page that is edited in the browser still cannot do more.
+const PAGES = {
+  REGISTRAR: {
+    title: "Registrar",
+    intro: "Look up any student's clearance, check a clearance slip and download the Registrar report. " +
+           "Holds and sign-offs belong to the Library and Accounting.",
+    decides: null,
+    report: true,
+  },
+  LIBRARY: {
+    title: "Library",
+    intro: "Look up a student, then place a hold or sign off the Library. You cannot change any other office.",
+    decides: "LIBRARY",
+    report: false,
+  },
+  ACCOUNTING: {
+    title: "Accounting / Cashier",
+    intro: "Look up a student, then place a hold or sign off the Accounting / Cashier. You cannot change any other office.",
+    decides: "ACCOUNTING",
+    report: false,
+  },
+};
+
 function field(id, label, control) {
   return el("div", {}, el("label", { for: id, text: label }), control);
 }
 
-function officeSelect(id) {
-  return el("select", { id, name: "office" },
-    el("option", { value: "LIBRARY", text: "Library" }),
-    el("option", { value: "ACCOUNTING", text: "Accounting / Cashier" }));
+function staffBanner(status) {
+  const cleared = status.overall === "CLEARED";
+  return el("div", { class: `overall ${cleared ? "cleared" : "hold"}`, role: "status" },
+    el("strong", { text: cleared ? "✓ CLEARED" : "✕ HOLD" }),
+    el("span", { text: cleared ? "Every office has cleared this student." : "Some offices still need to clear this student." }));
 }
 
 function verdictBox(out) {
@@ -33,6 +58,15 @@ function verdictBox(out) {
 }
 
 export function renderStaff(root, current) {
+  const page = PAGES[current.office];
+  if (!page) {
+    // An account with no office has no page. Nothing is shown, and the server refuses its actions anyway.
+    root.replaceChildren(el("h2", { text: "Staff tools" }),
+      el("p", { class: "notice error", role: "status",
+                text: "This staff account has no office assigned, so it has no tools. Ask the system owner to set one." }));
+    return;
+  }
+
   const stillMine = () => (store.get() || {}).token === current.token;
   const message = el("p", { class: "notice", role: "status", hidden: "" });
   const result = el("div");
@@ -44,12 +78,13 @@ export function renderStaff(root, current) {
   }
 
   function showStudent(status) {
-    result.replaceChildren(
+    const parts = [
       el("h3", { text: status.name }),
       el("p", { class: "hint", text: `${status.student_id} · ${status.program_code} · Year ${status.year_level ?? "?"}` }),
-      overallBanner(status),
-      el("ul", { class: "offices" }, ...status.offices.map(officeRow)),
-      decisionForms(status.student_id));
+      staffBanner(status),
+      el("ul", { class: "offices" }, ...status.offices.map(officeRow))];
+    if (page.decides) parts.push(decisionForms(status.student_id));
+    result.replaceChildren(...parts);
   }
 
   async function lookup(id) {
@@ -83,29 +118,29 @@ export function renderStaff(root, current) {
     }
   }
 
+  // The office is fixed by the page, so there is no list to choose from.
   function decisionForms(studentId) {
-    const holdOffice = officeSelect("hold-office");
+    const office = page.decides;
     const holdReason = el("input", { id: "hold-reason", name: "reason", minlength: "3", maxlength: "200",
                                      required: "", autocomplete: "off" });
     const holdForm = el("form", { id: "hold-form" },
-      field("hold-office", "Office", holdOffice), field("hold-reason", "Reason for the hold", holdReason),
+      field("hold-reason", `Reason for the ${page.title} hold`, holdReason),
       el("p", {}, el("button", { type: "submit", text: "Place hold" })));
     holdForm.addEventListener("submit", (event) => {
       event.preventDefault();
-      act(() => api.hold(studentId, holdOffice.value, holdReason.value.trim()), "Hold placed.", holdForm);
+      act(() => api.hold(studentId, office, holdReason.value.trim()), "Hold placed.", holdForm);
     });
 
-    const signOffice = officeSelect("signoff-office");
     const signNote = el("input", { id: "signoff-note", name: "note", maxlength: "200", autocomplete: "off" });
     const signForm = el("form", { id: "signoff-form" },
-      field("signoff-office", "Office", signOffice), field("signoff-note", "Note (optional)", signNote),
-      el("p", {}, el("button", { type: "submit", class: "secondary", text: "Sign off" })));
+      field("signoff-note", "Note (optional)", signNote),
+      el("p", {}, el("button", { type: "submit", class: "secondary", text: `Sign off ${page.title}` })));
     signForm.addEventListener("submit", (event) => {
       event.preventDefault();
-      act(() => api.signoff(studentId, signOffice.value, signNote.value.trim()), "Signed off.", signForm);
+      act(() => api.signoff(studentId, office, signNote.value.trim()), "Signed off.", signForm);
     });
 
-    return el("div", { class: "actions" }, el("h3", { text: "Staff decisions" }), holdForm, signForm,
+    return el("div", { class: "actions" }, el("h3", { text: `${page.title} decisions` }), holdForm, signForm,
       el("p", { class: "hint", text: "A hold stays until staff sign off that office. A sign-off only counts if it is newer than the latest import." }));
   }
 
@@ -175,6 +210,8 @@ export function renderStaff(root, current) {
       el("div", { class: "row" }, csv, json));
   }
 
-  root.replaceChildren(el("h2", { text: "Staff tools" }), message,
-    el("h3", { text: "Look up a student" }), lookupForm(), result, verifyPanel(), reportPanel());
+  root.replaceChildren(el("h2", { text: `${page.title} staff` }),
+    el("p", { class: "hint", text: page.intro }),
+    message, el("h3", { text: "Look up a student" }), lookupForm(), result, verifyPanel(),
+    ...(page.report ? [reportPanel()] : []));
 }

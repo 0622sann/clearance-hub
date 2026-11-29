@@ -61,6 +61,7 @@ class LoginOut(BaseModel):
     username: str
     role: Literal["student", "staff"]
     student_id: str | None = None
+    office: Literal["LIBRARY", "ACCOUNTING", "REGISTRAR"] | None = None
 
 
 class OfficeOut(BaseModel):
@@ -244,6 +245,7 @@ def student_status(student_id: StudentId, user: Annotated[auth.User, Depends(cur
                         409: {"description": "Nothing imported yet for that office"}})
 def signoff(student_id: StudentId, body: SignoffIn, user: Annotated[auth.User, Depends(staff_user)],
             conn: Conn, now: Now):
+    auth.authorize_office(user, body.office)
     action_id = _record(conn, student_id, body.office, "SIGNOFF", user.username, body.note, now)
     return {"action_id": action_id, "status": _status_payload(conn, student_id)}
 
@@ -253,6 +255,7 @@ def signoff(student_id: StudentId, body: SignoffIn, user: Annotated[auth.User, D
              responses={**_STAFF_ERRORS, 404: {"description": "No such student"}})
 def hold(student_id: StudentId, body: HoldIn, user: Annotated[auth.User, Depends(staff_user)],
          conn: Conn, now: Now):
+    auth.authorize_office(user, body.office)
     action_id = _record(conn, student_id, body.office, "HOLD", user.username, body.reason, now)
     return {"action_id": action_id, "status": _status_payload(conn, student_id)}
 
@@ -283,6 +286,7 @@ def clearance_deadline(request: Request, user: Annotated[auth.User, Depends(curr
             responses={**_STAFF_ERRORS, 200: {"content": {"application/json": {}, "text/csv": {}}}})
 def registrar_report(user: Annotated[auth.User, Depends(staff_user)], conn: Conn, now: Now,
                      format_: Annotated[Literal["csv", "json"], Query(alias="format")] = "json"):
+    auth.authorize_report(user)
     rows = reports.build_rows(conn)
     stamp = now.strftime("%Y%m%d")
     if format_ == "csv":

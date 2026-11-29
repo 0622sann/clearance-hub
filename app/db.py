@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS users (
     password_hash   TEXT NOT NULL,
     role            TEXT NOT NULL CHECK (role IN ('student', 'staff')),
     student_id      TEXT REFERENCES students(student_id) ON DELETE CASCADE,
+    office          TEXT CHECK (office IS NULL OR office IN ('LIBRARY', 'ACCOUNTING', 'REGISTRAR')),
     failed_attempts INTEGER NOT NULL DEFAULT 0,
     locked_until    TEXT,
     created_at      TEXT NOT NULL,
@@ -78,6 +79,15 @@ CREATE INDEX IF NOT EXISTS idx_staff_actions_lookup ON staff_actions (student_id
 
 
 
+def _upgrade(conn):
+    """Add columns that older databases do not have yet. Safe to run every time."""
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(users)")}
+    if "office" not in columns:     # NULL = unrestricted staff account
+        with conn:
+            conn.execute("ALTER TABLE users ADD COLUMN office TEXT "
+                         "CHECK (office IS NULL OR office IN ('LIBRARY', 'ACCOUNTING', 'REGISTRAR'))")
+
+
 def connect(path, check_same_thread=True):
     """Open the database with foreign keys enforced and rows readable by column name.
     The web server passes check_same_thread=False: each request has its own connection."""
@@ -85,5 +95,6 @@ def connect(path, check_same_thread=True):
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")      # SQLite ignores foreign keys unless asked
     conn.executescript(SCHEMA)
+    _upgrade(conn)
     return conn
 

@@ -25,7 +25,7 @@ def login(username, password):
     return call("POST", "/login", json={"username": username, "password": password}).json()["token"]
 
 
-staff, student = login("staff", staff_pw), login(cleared, student_pw)
+staff, student = login("staff_library", staff_pw), login(cleared, student_pw)
 name = call("GET", "/me/status", student).json()["name"]
 print(f"Student: {name} ({cleared})\n")
 

@@ -7,7 +7,17 @@ Machine-readable copy: `docs/openapi.json`.
 
 - **Authentication:** `POST /login` returns a token. Send it as `Authorization: Bearer <token>`.
   Tokens last 30 minutes and are stored hashed on the server.
-- **Roles:** `student` and `staff`.
+- **Roles:** `student` and `staff`. A staff account has an office, which sets what it may do:
+
+  | Staff account | Office | Sign off or hold | Download the report | Look up students, verify slips |
+  |---|---|---|---|---|
+  | `staff_registrar` | REGISTRAR | no (403) | yes | yes |
+  | `staff_library` | LIBRARY | Library only | no (403) | yes |
+  | `staff_accounting` | ACCOUNTING | Accounting only | no (403) | yes |
+
+  Login returns the office (`null` for students). The three office accounts are the only staff accounts the
+  Hub creates. Each has its own page in the client. A staff account with no office gets no page.
+  A refused action writes nothing to the audit log.
 - **Check order on every protected endpoint:** token (401), then role (403), then input (422).
 - **Errors:** `{"detail": "..."}`. Validation errors (422) list `loc`, `msg` and `type`; the rejected input
   is never echoed back.
@@ -26,22 +36,22 @@ Machine-readable copy: `docs/openapi.json`.
 | 2 | POST | `/logout` | logged in | 204 | 401 |
 | 3 | GET | `/me/status` | student | 200 | 401, 403 |
 | 4 | GET | `/students/{student_id}/status` | staff, or that student | 200 | 401, 403, 404, 422 |
-| 5 | POST | `/students/{student_id}/signoff` | staff | 201 | 401, 403, 404, 409, 422 |
-| 6 | POST | `/students/{student_id}/hold` | staff | 201 | 401, 403, 404, 422 |
+| 5 | POST | `/students/{student_id}/signoff` | staff (Library or Accounting account) | 201 | 401, 403, 404, 409, 422 |
+| 6 | POST | `/students/{student_id}/hold` | staff (Library or Accounting account) | 201 | 401, 403, 404, 422 |
 | 7 | GET | `/deadline` | logged in | 200 | 401, 503 |
-| 8 | GET | `/reports/registrar?format=csv\|json` | staff | 200 | 401, 403, 422 |
+| 8 | GET | `/reports/registrar?format=csv\|json` | staff (Registrar account) | 200 | 401, 403, 422 |
 | 9 | GET | `/me/slip` | student | 200 | 401, 403, 409, 503 |
 | 10 | POST | `/slips/verify` | staff | 200 | 401, 403, 422, 503 |
 
 ## 1. POST /login
 
-Request: `{"username": "staff", "password": "..."}`
+Request: `{"username": "staff_library", "password": "..."}`
 
 Response 200:
 
 ```json
 {"token": "er556ZNK...", "expires_at": "2026-11-27T06:30:49+00:00",
- "username": "staff", "role": "staff", "student_id": null}
+ "username": "staff_library", "role": "staff", "student_id": null, "office": "LIBRARY"}
 ```
 
 Errors: 401 `{"detail": "invalid username or password"}` (the same message for a wrong password, an
@@ -141,6 +151,9 @@ by the displayed values only, so the order does not reveal the hidden digits. An
 | 401 | wrong password | `{"detail": "invalid username or password"}` |
 | 403 | student asks for another student | `{"detail": "you may only view your own clearance status"}` |
 | 403 | student calls a staff endpoint | `{"detail": "your role is not allowed to do this"}` |
+| 403 | office-limited staff acts on the other office | `{"detail": "your account may only act on the LIBRARY office"}` |
+| 403 | Registrar account signs off or holds | `{"detail": "the Registrar account can only download the report"}` |
+| 403 | Library or Accounting account asks for the report | `{"detail": "only the Registrar account may download the report"}` |
 | 404 | staff ask for an unknown student | `{"detail": "student not found"}` |
 | 409 | sign-off with nothing imported | `{"detail": "no LIBRARY data has been imported yet, so there is nothing to sign off"}` |
 | 422 | bad student ID | `{"detail": [{"loc": ["path", "student_id"], "msg": "String should match pattern '^\\d{4}-\\d{5}$'", "type": "string_pattern_mismatch"}]}` |

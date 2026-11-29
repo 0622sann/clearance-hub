@@ -45,7 +45,7 @@ $("login-form").addEventListener("submit", async (event) => {
   try {
     const result = await api.login($("username").value.trim(), $("password").value);
     session.set({ token: result.token, role: result.role, username: result.username,
-                  student_id: result.student_id, expires_at: result.expires_at });
+                  student_id: result.student_id, office: result.office ?? null, expires_at: result.expires_at });
     $("password").value = "";
     route();
   } catch (error) {

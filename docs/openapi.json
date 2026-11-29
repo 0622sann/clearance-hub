@@ -640,6 +640,22 @@
               }
             ],
             "title": "Student Id"
+          },
+          "office": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "LIBRARY",
+                  "ACCOUNTING",
+                  "REGISTRAR"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Office"
           }
         },
         "type": "object",

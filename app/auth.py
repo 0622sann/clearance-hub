@@ -55,6 +55,7 @@ class User:
     username: str
     role: str
     student_id: str | None
+    office: str | None = None      # staff only: LIBRARY, ACCOUNTING or REGISTRAR; None = unrestricted
 
 
 def _now():
@@ -103,7 +104,10 @@ def _dummy_hash():
 
 # ---------- users ----------
 
-def create_user(conn, username, password, role, student_id=None, now=None):
+OFFICES = ("LIBRARY", "ACCOUNTING", "REGISTRAR")
+
+
+def create_user(conn, username, password, role, student_id=None, now=None, office=None):
     if not isinstance(username, str) or not USERNAME_RE.fullmatch(username):
         raise ValueError("username must be 3-32 letters, digits, dots, dashes or underscores")
     if not isinstance(password, str) or not MIN_PASSWORD_LENGTH <= len(password) <= MAX_PASSWORD_LENGTH:
@@ -112,6 +116,8 @@ def create_user(conn, username, password, role, student_id=None, now=None):
         raise ValueError("unknown role")
     if (role == "student") != (student_id is not None):
         raise ValueError("a student account needs a student_id and a staff account must not have one")
+    if office is not None and (role != "staff" or office not in OFFICES):
+        raise ValueError("only a staff account can have an office (LIBRARY, ACCOUNTING or REGISTRAR)")
     try:
         password_hash = hash_password(password)
     except UnicodeEncodeError:
@@ -119,8 +125,8 @@ def create_user(conn, username, password, role, student_id=None, now=None):
     try:
         with conn:
             cursor = conn.execute(
-                "INSERT INTO users (username, password_hash, role, student_id, created_at) VALUES (?, ?, ?, ?, ?)",
-                (username, password_hash, role, student_id, _ts(now or _now())))
+                "INSERT INTO users (username, password_hash, role, student_id, office, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (username, password_hash, role, student_id, office, _ts(now or _now())))
     except sqlite3.IntegrityError:
         raise ValueError("could not create the user (duplicate username or unknown student)") from None
     return cursor.lastrowid
@@ -164,7 +170,7 @@ def login(conn, username, password, now=None, ttl=None):
         conn.execute("INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
                      (_hash_token(token), row["id"], _ts(now), _ts(expires)))
     return {"token": token, "expires_at": _ts(expires), "username": row["username"],
-            "role": row["role"], "student_id": row["student_id"]}
+            "role": row["role"], "student_id": row["student_id"], "office": row["office"]}
 
 
 def authenticate(conn, token, now=None):
@@ -173,7 +179,7 @@ def authenticate(conn, token, now=None):
     if not isinstance(token, str) or not TOKEN_RE.fullmatch(token):
         raise InvalidToken("missing or malformed token")
     row = conn.execute(
-        """SELECT s.token_hash, s.expires_at, u.id, u.username, u.role, u.student_id
+        """SELECT s.token_hash, s.expires_at, u.id, u.username, u.role, u.student_id, u.office
            FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?""",
         (_hash_token(token),)).fetchone()
     if row is None:
@@ -182,7 +188,7 @@ def authenticate(conn, token, now=None):
         with conn:
             conn.execute("DELETE FROM sessions WHERE token_hash = ?", (row["token_hash"],))
         raise TokenExpired("token has expired")
-    return User(row["id"], row["username"], row["role"], row["student_id"])
+    return User(row["id"], row["username"], row["role"], row["student_id"], row["office"])
 
 
 def logout(conn, token):
@@ -202,6 +208,21 @@ def purge_expired_sessions(conn, now=None):
 def require_role(user, *roles):
     if user.role not in roles:
         raise Forbidden("your role is not allowed to do this")
+
+
+def authorize_office(user, office):
+    """Sign-offs and holds: a Library or Accounting account acts only on its own office.
+    The Registrar account never signs off or holds (its status is the Registrar's own decision)."""
+    if user.office == "REGISTRAR":
+        raise Forbidden("the Registrar account can only download the report")
+    if user.office is not None and user.office != office:
+        raise Forbidden(f"your account may only act on the {user.office} office")
+
+
+def authorize_report(user):
+    """The Registrar report: the Registrar account (or an unrestricted staff account) only."""
+    if user.office not in (None, "REGISTRAR"):
+        raise Forbidden("only the Registrar account may download the report")
 
 
 def authorize_student_access(user, student_id):
