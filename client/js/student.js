@@ -8,14 +8,14 @@ function badge(status) {
   return el("span", { class: `badge ${cleared ? "cleared" : "hold"}`, text: cleared ? "✓ CLEARED" : "✕ HOLD" });
 }
 
-function officeRow(office) {
+export function officeRow(office) {
   const parts = [el("span", { class: "office-name", text: OFFICE_LABEL[office.office] || office.office }), badge(office.status)];
   if (office.reason) parts.push(el("span", { class: "reason", text: office.reason }));
   if (office.by) parts.push(el("span", { class: "reason", text: `Staff decision by ${office.by}, ${formatDateTime(office.at)}` }));
   return el("li", { class: "office" }, ...parts);
 }
 
-function overallBanner(status) {
+export function overallBanner(status) {
   const cleared = status.overall === "CLEARED";
   return el("div", { class: `overall ${cleared ? "cleared" : "hold"}`, role: "status" },
     el("strong", { text: cleared ? "✓ CLEARED" : "✕ HOLD" }),
