@@ -67,8 +67,8 @@ Columns: StudentNo, Name, Term, Assessed, Paid, Balance, LastPaymentDate.
 | Source field | Common field | Rule | Reject condition |
 |---|---|---|---|
 | StudentNo | student_id | pattern NNNN-NNNNN | malformed or not in the Registrar |
-| Assessed, Paid | (validation only) | remove thousands commas, decimal 0 or more | not numeric (BAD_NUMBER) |
-| Balance | amount | remove thousands commas, decimal 0 or more | not numeric (BAD_NUMBER) |
+| Assessed, Paid | (validation only) | remove thousands commas, decimal 0 to 1,000,000.00 | negative (NEGATIVE_AMOUNT), or not numeric or out of range (BAD_NUMBER) |
+| Balance | amount | remove thousands commas, decimal 0 to 1,000,000.00 | negative (NEGATIVE_AMOUNT), or not numeric or out of range (BAD_NUMBER) |
 | LastPaymentDate | (validation only) | YYYY-MM-DD; EMPTY IS ALLOWED | not empty and not a real date (BAD_DATE) |
 | whole row | | one row per student | later row for a student already imported (DUPLICATE) |
 
