@@ -3,36 +3,76 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0f4d2a">
   <title>DNSC e-Clearance Hub</title>
+  <link rel="icon" href="img/logo-ech.png" type="image/png">
   <link rel="stylesheet" href="style.css">
   <script type="module" src="js/main.js"></script>
 </head>
-<body>
+<body data-view="login">
+  <a class="skip-link" href="#main">Skip to content</a>
+
   <header class="topbar">
-    <h1>DNSC e-Clearance Hub</h1>
-    <div id="session" hidden>
-      <span id="who"></span>
-      <button id="logout" type="button" class="secondary">Log out</button>
+    <a class="brand" href="#/" aria-label="DNSC e-Clearance Hub, home">
+      <img class="logo" src="img/logo-ech.png" alt="" width="40" height="40">
+      <span class="brand-text"><strong>DNSC</strong><span>e-Clearance Hub</span></span>
+    </a>
+    <nav id="nav" class="nav" aria-label="Main" hidden></nav>
+    <div id="session" class="session" hidden>
+      <span id="avatar" class="avatar" aria-hidden="true"></span>
+      <span class="who"><span id="who"></span><small id="role"></small></span>
+      <button id="logout" type="button" class="btn ghost"><span data-icon="logout" data-size="18"></span>Log out</button>
     </div>
   </header>
 
+  <main id="main" tabindex="-1">
+    <div id="notice" class="toast" role="status" aria-live="polite"></div>
 
-  
-  <main>
-    <p id="notice" class="notice" role="status" hidden></p>
+    <section id="view-login" class="login" aria-labelledby="login-title">
+      <div class="login-hero">
+        <span class="orb o1"></span><span class="orb o2"></span><span class="orb o3"></span>
+        <h2>Clearance, without the queue.</h2>
+        <p>Follow every office, see your deadline and carry a slip the offices can verify, all in one place.</p>
+        <ul class="perks">
+          <li><span class="perk-icon" data-icon="shield" data-size="18"></span>Live status from every office</li>
+          <li><span class="perk-icon" data-icon="calendar" data-size="18"></span>Deadline in working days</li>
+          <li><span class="perk-icon" data-icon="qr" data-size="18"></span>Secure QR slip</li>
+        </ul>
+      </div>
 
-    <section id="view-login" aria-labelledby="login-title">
-      <h2 id="login-title">Log in</h2>
-      <form id="login-form">
-        <label for="username">Username</label>
-        <input id="username" name="username" autocomplete="username" required
-               minlength="3" maxlength="32" pattern="[A-Za-z0-9._\-]+" autocapitalize="none" spellcheck="false">
-        <label for="password">Password</label>
-        <input id="password" name="password" type="password" autocomplete="current-password"
-               required maxlength="128">
-        <p><button id="login-button" type="submit">Log in</button></p>
-      </form>
-      <p class="hint">Students: your username is your student ID, for example 2026-12345.</p>
+      <div class="login-card">
+        <h2 id="login-title">Welcome back</h2>
+        <p class="sub">Log in to continue to your clearance.</p>
+        <form id="login-form">
+          <label for="username">Username</label>
+          <div class="field">
+            <span class="field-icon" data-icon="user"></span>
+            <input id="username" name="username" autocomplete="username" required
+                   minlength="3" maxlength="32" pattern="[A-Za-z0-9._\-]+" autocapitalize="none" spellcheck="false"
+                   placeholder="Student ID or staff username">
+          </div>
+
+          <label for="password">Password</label>
+          <div class="field">
+            <span class="field-icon" data-icon="lock"></span>
+            <input id="password" name="password" type="password" autocomplete="current-password"
+                   required maxlength="128" class="has-btn" placeholder="Your password">
+            <button id="toggle-password" type="button" class="field-btn" aria-label="Show password" aria-pressed="false">
+              <span data-icon="eye"></span>
+            </button>
+          </div>
+          <p id="caps-warning" class="alert warn" role="alert" hidden><span data-icon="alert" data-size="16"></span>Caps Lock is on.</p>
+          <p id="login-alert" class="alert" role="alert" hidden></p>
+
+          <p><button id="login-button" class="btn block" type="submit">
+            <span class="spinner" aria-hidden="true"></span><span class="label">Log in</span>
+          </button></p>
+        </form>
+        <div class="hint-card">
+          <span data-icon="idcard"></span>
+          <p>Students: your username is your student ID, for example <strong>2026-12345</strong>.</p>
+        </div>
+      </div>
     </section>
 
     <section id="view-student" hidden></section>

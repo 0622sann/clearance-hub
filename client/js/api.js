@@ -25,6 +25,7 @@ function friendly(status, data) {
   if (status === 403) return "You are not allowed to do that.";
   if (status === 404) return detail || "Not found.";
   if (status === 409) return detail || "That cannot be done right now.";
+  if (status === 429) return detail || "Too many attempts. Please wait a moment and try again.";
   if (status === 422) return "Please check what you entered and try again.";
   if (status === 503) return detail || "This service is unavailable right now. Please try again shortly.";
   return "Something went wrong. Please try again.";
