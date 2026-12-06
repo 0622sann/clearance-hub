@@ -1,8 +1,3 @@
-"""Reference check for R14: verify a drop-folder file against its signed manifest.
-
-Usage: STARTER_HMAC_KEY=... python3 verify_manifest.py drop_folder/accounting_balances_2026-11-20.csv
-Your importer must do these checks itself before reading any record.
-"""
 import hashlib
 import hmac
 import json

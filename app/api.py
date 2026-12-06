@@ -1,8 +1,4 @@
 """The Hub REST API (R7): FastAPI on top of the auth, clearance and store modules.
-
-Every protected endpoint checks, in this order: token (401), role (403), then input (422).
-Authorization runs before validation, so a student gets 403 on a staff endpoint
-whatever they send.
 """
 
 
